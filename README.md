@@ -22,7 +22,9 @@ reported processed usage in an inclusive rolling window. Use
 `--window-seconds N` to change the default 86,400-second window and
 `--now EPOCH_SECONDS` to supply a reference clock. Use `--help` for option
 syntax. Standard error carries diagnostic output. The JSON contains only the
-aggregate. The query reads local histories without modifying them.
+aggregate. The query reads local histories without modifying them. Rolling
+queries skip files whose last modification predates the window. Native Codex
+rollouts are appended when events occur.
 
 Python consumers can use `read_rollout(path)` for a sequence of
 `UsageDelta(timestamp, generated, processed, cwd)` values or call
