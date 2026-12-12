@@ -130,9 +130,17 @@ def count_tokens(homes: list[Path], now: float, window_seconds: int) -> int:
     """
     print(f"homes={homes} now={now} window_seconds={window_seconds}", file=sys.stderr)
     require_window(now, window_seconds)
+    earliest = now - window_seconds
     files = {path.resolve() for home in homes for path in (home / "sessions").rglob("*.jsonl")}
     selected = {}
     for path in sorted(files):
+        # Codex appends events to the rollout, so an inactive file whose last
+        # write predates the window cannot contain an in-window native event.
+        try:
+            if path.stat().st_mtime < earliest:
+                continue
+        except OSError:
+            continue
         rows = read_rollout(path)
         key = path.name if path.name.startswith("rollout-") else str(path)
         rank = (sum(row.processed for row in rows), len(rows))
@@ -141,7 +149,7 @@ def count_tokens(homes: list[Path], now: float, window_seconds: int) -> int:
     result = sum(
         row.processed
         for _, rows in selected.values() for row in rows
-        if now - window_seconds <= row.timestamp <= now
+        if earliest <= row.timestamp <= now
     )
     print(result, file=sys.stderr)
     return result
