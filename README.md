@@ -43,13 +43,21 @@ Choose either `--commit-activity FILE` or the token query with optional
 `--codex-home` arguments. Missing or malformed snapshots without a
 `projects` map exit with status 2.
 
-Only absolute checkout paths in the ACC project map participate. The counter
-reads local HEAD history and matches the checkout's configured `user.email`
+ACC supplies absolute checkout paths in `commit_roots`. Older snapshots use
+the keys of the `projects` map. The counter reads all local branches and
+the current HEAD, including unpushed work. It skips commits reachable only
+from remote-tracking refs and never fetches. It matches the configured `user.email`
 against the author or committer. It counts each commit hash once, including
 merges, by committer timestamp within the inclusive window. Unavailable
-checkouts contribute zero. This excludes separate notes synchronization
-unless that repository is itself a tracked project. Local diagnostics can
+checkouts contribute zero. ACC chooses which checkouts to include. Local diagnostics can
 include paths and hashes. Only the count goes to standard output.
+
+Python consumers can call `commit_activity(projects, now, window_seconds=86400)`
+with a list of checkout paths as `Path` objects. It returns local-date counts,
+counts by checkout and date, and a rolling 24-hour count within the requested
+history. ACC requests 84 days for its calendar. The optional `runner` argument
+defaults to `subprocess.run`. For just the requested window total, use
+`count_commits(projects, now, window_seconds)`.
 
 ## Installation
 
