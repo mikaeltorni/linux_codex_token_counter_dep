@@ -2,6 +2,7 @@
 """Read Codex usage or ACC project commit counts for local consumers using only the standard library."""
 
 import argparse
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 import json
@@ -165,52 +166,83 @@ def parse_projects(activity: Path) -> list[Path]:
     document = json.loads(activity.read_text(encoding="utf-8"))
     if not isinstance(document, dict) or not isinstance(document.get("projects"), dict):
         raise ValueError("missing ACC project map")
-    result = [Path(key) for key in document["projects"] if "\x00" not in key and Path(key).is_absolute()]
+    roots = document.get("commit_roots", list(document["projects"]))
+    if not isinstance(roots, list):
+        raise ValueError("invalid ACC commit roots")
+    result = [Path(key) for key in roots if isinstance(key, str) and "\x00" not in key and Path(key).is_absolute()]
     print(result, file=sys.stderr)
     return result
 
 
-def project_commits(repo: Path, earliest: float, now: float) -> set[str]:
-    """Select HEAD commits attributed to the configured author or committer.
-    Parameters: repo - project checkout, earliest - inclusive lower bound, now - inclusive upper bound.
-    Returns: matching Git object IDs, empty for an unavailable checkout.
+def project_commits(repo: Path, earliest: float, now: float, runner=subprocess.run) -> dict[str, int]:
+    """Read commits reachable from local branches or the current detached HEAD.
+    Parameters: repo - checkout, earliest - inclusive lower bound, now - upper bound, runner - Git runner.
+    Returns: matching Git object IDs mapped to committer epoch seconds.
     """
-    print(f"repo={repo} earliest={earliest} now={now}", file=sys.stderr)
-    result = set()
-    git = ["git", "-C", repo]
+    print(f"repo={repo} earliest={earliest} now={now} runner={runner}", file=sys.stderr)
+    result = {}
+    options = dict(cwd=str(repo), capture_output=True, text=True, errors="replace", timeout=3, check=True)
     try:
         if (repo / ".git").exists():
-            identity = subprocess.check_output(
-                git + ["config", "--get", "user.email"], stderr=subprocess.DEVNULL, timeout=2
-            ).strip().lower()
-            if b"@" in identity and len(identity.split()) == 1:
-                history = subprocess.check_output(
-                    git + ["log", "--no-show-signature", "--no-notes", f"--since=@{math.floor(earliest)}",
-                           "--format=%H%x09%ct%x09%ae%x09%ce", "HEAD", "--"],
-                    stderr=subprocess.DEVNULL, timeout=3,
+            identity = runner(["git", "config", "--get", "user.email"], **options).stdout.strip().casefold()
+            if "@" in identity and len(identity.split()) == 1:
+                history = runner(
+                    ["git", "log", "--no-show-signature", "--no-notes", f"--since=@{math.floor(earliest)}",
+                     "--format=%H%x09%ct%x09%ae%x09%ce", "--branches", "HEAD", "--"], **options,
                 )
-                for line in history.splitlines():
-                    fields = line.split(b"\t")
-                    if len(fields) == 4 and identity in (fields[2].lower(), fields[3].lower()):
-                        if earliest <= int(fields[1]) <= now:
-                            result.add(fields[0].decode("ascii"))
+                for line in history.stdout.splitlines():
+                    fields = line.split("\t")
+                    if len(fields) != 4 or not fields[1].isdigit():
+                        continue
+                    sha, stamp, author, committer = fields
+                    timestamp = int(stamp)
+                    if earliest <= timestamp <= now and identity in (author.casefold(), committer.casefold()):
+                        result[sha] = timestamp
     except (OSError, subprocess.SubprocessError) as error:
         print(error, file=sys.stderr)
     print(result, file=sys.stderr)
     return result
 
 
+def daily_counts(commits: dict[str, int]) -> dict[str, int]:
+    """Group unique commits by local calendar day.
+    Parameters: commits - object IDs mapped to committer epoch seconds.
+    Returns: counts indexed by local ISO date.
+    """
+    print(f"commits={commits}", file=sys.stderr)
+    result = dict(Counter(datetime.fromtimestamp(ts).date().isoformat() for ts in commits.values()))
+    print(result, file=sys.stderr)
+    return result
+
+
+def commit_activity(projects: list[Path], now: float, window_seconds: int = 86400, runner=subprocess.run):
+    """Build local calendar counts and a trailing day from the same deduplicated history.
+    Parameters: projects - checkout roots, now - upper bound, window_seconds - history length, runner - Git runner.
+    Returns: daily totals, daily totals by path and the last 24 hours within the requested history.
+    """
+    print(f"projects={projects} now={now} window_seconds={window_seconds} runner={runner}", file=sys.stderr)
+    require_window(now, window_seconds)
+    commits = {}
+    per_repo = {}
+    for repo in dict.fromkeys(projects):
+        rows = project_commits(repo, now - window_seconds, now, runner)
+        per_repo[repo] = daily_counts(rows)
+        commits.update(rows)
+    daily = daily_counts(commits)
+    rolling = sum(ts >= now - 86400 for ts in commits.values())
+    result = daily, per_repo, rolling
+    print(result, file=sys.stderr)
+    return result
+
+
 def count_commits(projects: list[Path], now: float, window_seconds: int) -> int:
-    """Count distinct commits across tracked checkouts in the rolling window.
+    """Count distinct commits across local branches in the requested rolling window.
     Parameters: projects - checkout roots, now - right bound, window_seconds - lookback.
     Returns: unique matching commit count.
     """
     print(f"projects={projects} now={now} window_seconds={window_seconds}", file=sys.stderr)
-    require_window(now, window_seconds)
-    commits = set()
-    for repo in projects:
-        commits.update(project_commits(repo, now - window_seconds, now))
-    result = len(commits)
+    daily, _, _ = commit_activity(projects, now, window_seconds)
+    result = sum(daily.values())
     print(result, file=sys.stderr)
     return result
 

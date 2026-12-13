@@ -50,9 +50,49 @@ class CommitTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, options)
             activity.write_text('{"projects": {}}')
             self.assertEqual(json.loads(subprocess.check_output(command, stderr=subprocess.PIPE)), {"commits": 0})
-            for invalid in ["{", "{}", '{"projects": []}']:
+            for invalid in ["{", "{}", '{"projects": []}', '{"projects": {}, "commit_roots": 1}']:
                 activity.write_text(invalid)
                 run = subprocess.run(command, text=True, capture_output=True)
                 self.assertEqual(run.returncode, 2, invalid)
                 self.assertEqual(run.stdout, "")
+        print(None)
+
+    def test_local_branches(self):
+        """Include unpushed local tips and exclude remote-only history.
+        Parameters: self - test case.
+        Returns: None.
+        """
+        print(f"self={self}")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+            git = ["git", "-C", repo]
+            subprocess.run(git + ["config", "user.email", "me@example.org"], check=True)
+            now = 1_800_000_000
+            env = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
+                       GIT_AUTHOR_EMAIL="me@example.org", GIT_COMMITTER_EMAIL="me@example.org",
+                       GIT_COMMITTER_DATE=f"@{now} +0000")
+            for ref in ("main", "topic", "remote-only"):
+                if ref != "main":
+                    subprocess.run(git + ["checkout", "-qb", ref, "main"], check=True)
+                subprocess.run(git + ["commit", "--allow-empty", "-qm", ref], env=env, check=True)
+            subprocess.run(git + ["update-ref", "refs/remotes/origin/other", "HEAD"], check=True)
+            subprocess.run(git + ["checkout", "-q", "main"], check=True)
+            subprocess.run(git + ["branch", "-D", "remote-only"], check=True, capture_output=True)
+            subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "main"], check=True)
+            activity = root / "daily_activity.json"
+            activity.write_text(json.dumps({"projects": {str(repo): {}}, "daily": {"commits": {"today": 70}}}))
+            command = [sys.executable, Path(__file__).resolve().parents[1] / "linux_codex_token_counter.py",
+                       "--commit-activity", activity, "--now", str(now)]
+            result = subprocess.run(command, capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(result.stdout), {"commits": 2})
+            activity.write_text(json.dumps({"projects": {}, "commit_roots": [str(repo)]}))
+            result = subprocess.run(command, capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(result.stdout), {"commits": 2})
+            from linux_codex_token_counter import commit_activity
+            from datetime import date
+            day = date.fromtimestamp(now).isoformat()
+            daily, per_repo, rolling = commit_activity([repo, repo], now)
+            self.assertEqual((daily, per_repo, rolling), ({day: 2}, {repo: {day: 2}}, 2))
         print(None)
