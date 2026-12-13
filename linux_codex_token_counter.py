@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read Codex usage counters for local consumers using only the standard library."""
+"""Read Codex usage or ACC project commit counts for local consumers using only the standard library."""
 
 import argparse
 from dataclasses import dataclass
@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -155,20 +156,84 @@ def count_tokens(homes: list[Path], now: float, window_seconds: int) -> int:
     return result
 
 
-def parse_args(argv: list[str] | None) -> tuple[list[Path], float, int]:
+def parse_projects(activity: Path) -> list[Path]:
+    """Read only project roots from an ACC activity snapshot.
+    Parameters: activity - daily_activity.json path.
+    Returns: absolute project paths from the tracker.
+    """
+    print(f"activity={activity}", file=sys.stderr)
+    document = json.loads(activity.read_text(encoding="utf-8"))
+    if not isinstance(document, dict) or not isinstance(document.get("projects"), dict):
+        raise ValueError("missing ACC project map")
+    result = [Path(key) for key in document["projects"] if "\x00" not in key and Path(key).is_absolute()]
+    print(result, file=sys.stderr)
+    return result
+
+
+def project_commits(repo: Path, earliest: float, now: float) -> set[str]:
+    """Select HEAD commits attributed to the configured author or committer.
+    Parameters: repo - project checkout, earliest - inclusive lower bound, now - inclusive upper bound.
+    Returns: matching Git object IDs, empty for an unavailable checkout.
+    """
+    print(f"repo={repo} earliest={earliest} now={now}", file=sys.stderr)
+    result = set()
+    git = ["git", "-C", repo]
+    try:
+        if (repo / ".git").exists():
+            identity = subprocess.check_output(
+                git + ["config", "--get", "user.email"], stderr=subprocess.DEVNULL, timeout=2
+            ).strip().lower()
+            if b"@" in identity and len(identity.split()) == 1:
+                history = subprocess.check_output(
+                    git + ["log", "--no-show-signature", "--no-notes", f"--since=@{math.floor(earliest)}",
+                           "--format=%H%x09%ct%x09%ae%x09%ce", "HEAD", "--"],
+                    stderr=subprocess.DEVNULL, timeout=3,
+                )
+                for line in history.splitlines():
+                    fields = line.split(b"\t")
+                    if len(fields) == 4 and identity in (fields[2].lower(), fields[3].lower()):
+                        if earliest <= int(fields[1]) <= now:
+                            result.add(fields[0].decode("ascii"))
+    except (OSError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+    print(result, file=sys.stderr)
+    return result
+
+
+def count_commits(projects: list[Path], now: float, window_seconds: int) -> int:
+    """Count distinct commits across tracked checkouts in the rolling window.
+    Parameters: projects - checkout roots, now - right bound, window_seconds - lookback.
+    Returns: unique matching commit count.
+    """
+    print(f"projects={projects} now={now} window_seconds={window_seconds}", file=sys.stderr)
+    require_window(now, window_seconds)
+    commits = set()
+    for repo in projects:
+        commits.update(project_commits(repo, now - window_seconds, now))
+    result = len(commits)
+    print(result, file=sys.stderr)
+    return result
+
+
+def parse_args(argv: list[str] | None) -> tuple[str, list[Path], float, int]:
     """Parse a collector query and resolve default directories.
     Parameters: argv - command arguments or None for process arguments.
-    Returns: Codex homes, clock and window size.
+    Returns: metric, Codex homes or tracked project roots, clock and window size.
     """
     print(f"argv={argv}", file=sys.stderr)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--codex-home", type=Path, action="append", help="Codex home, repeatable")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--commit-activity", type=Path, help="count commits for projects in ACC daily_activity.json")
+    source.add_argument("--codex-home", type=Path, action="append", help="Codex home, repeatable")
     parser.add_argument("--window-seconds", type=int, default=86400)
     parser.add_argument("--now", type=float, default=time.time())
     args = parser.parse_args(argv)
-    configured = os.environ.get("CODEX_HOME")
-    homes = args.codex_home or ([Path(configured)] if configured else [Path.home() / ".codex"])
-    result = ([home.expanduser() for home in homes], args.now, args.window_seconds)
+    if args.commit_activity is not None:
+        result = ("commits", parse_projects(args.commit_activity.expanduser()), args.now, args.window_seconds)
+    else:
+        configured = os.environ.get("CODEX_HOME")
+        homes = args.codex_home or ([Path(configured)] if configured else [Path.home() / ".codex"])
+        result = ("processed_tokens", [home.expanduser() for home in homes], args.now, args.window_seconds)
     print(result, file=sys.stderr)
     return result
 
@@ -179,14 +244,15 @@ def main(argv: list[str] | None = None) -> int:
     Returns: process status code.
     """
     print(f"argv={argv}", file=sys.stderr)
-    homes, now, window = parse_args(argv)
     try:
-        tokens = count_tokens(homes, now, window)
-    except ValueError as error:
+        metric, paths, now, window = parse_args(argv)
+        counter = count_commits if metric == "commits" else count_tokens
+        result = {metric: counter(paths, now, window)}
+    except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         status = 2
     else:
-        print(json.dumps({"processed_tokens": tokens}))
+        print(json.dumps(result))
         status = 0
     print(status, file=sys.stderr)
     return status
