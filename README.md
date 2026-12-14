@@ -2,6 +2,10 @@
 
 This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), a collection of independent Linux setup projects.
 
+[![Last commit](https://img.shields.io/github/last-commit/mikaeltorni/linux_codex_token_counter_dep)](https://github.com/mikaeltorni/linux_codex_token_counter_dep/commits/master)
+[![Commit activity](https://img.shields.io/github/commit-activity/m/mikaeltorni/linux_codex_token_counter_dep)](https://github.com/mikaeltorni/linux_codex_token_counter_dep/graphs/commit-activity)
+[![Issues](https://img.shields.io/github/issues/mikaeltorni/linux_codex_token_counter_dep)](https://github.com/mikaeltorni/linux_codex_token_counter_dep/issues)
+
 A shared reader for reported Codex token usage and project commits on Linux. Agent Command Center
 uses the rollout reader for its existing views. Discord Rich Presence can
 query the aggregate directly. The counter runs on demand and uses Python
