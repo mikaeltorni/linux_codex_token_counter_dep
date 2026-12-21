@@ -74,3 +74,18 @@ removes it without touching Codex history. `--help`, `--list-components`,
 `--detect`, and `--export-selection` are read-only.
 
 Run the fixture checks with `python3 -m unittest discover -s tests`.
+
+## Environment variables
+
+This repository owns no `CTC_*` environment variables: the counter takes its
+inputs from command-line options, and its installer (`install.sh`) only copies
+the executable into `~/.local/bin` — it writes no variables into shell rc
+files, `/etc/environment`, systemd units, or env files, so there is nothing to
+rename or to notify about. The single environment read is the upstream Codex
+product variable `CODEX_HOME` (default `~/.codex`), read in
+`linux_codex_token_counter.py` (`parse_args`) when no `--codex-home` is given;
+it belongs to the upstream Codex CLI and is intentionally not renamed.
+
+| Variable | Meaning | Default | Where read/written |
+| --- | --- | --- | --- |
+| `CODEX_HOME` (upstream Codex CLI, not owned here) | Codex home used when no `--codex-home` is passed | `~/.codex` | read in `linux_codex_token_counter.py` (`parse_args`) |
