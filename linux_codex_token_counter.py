@@ -46,6 +46,24 @@ def parse_timestamp(value: object) -> float | None:
     return result
 
 
+def reported_generated_tokens(info: dict) -> int | None:
+    """Read the generated tokens Codex reports for its latest response.
+    Parameters: info - token_count event details.
+    Returns: the first valid output count, or None when none is reported.
+    """
+    print(f"info={info}", file=sys.stderr)
+    last = info.get("last_token_usage")
+    result = None
+    if isinstance(last, dict):
+        for key in ("output_tokens", "reasoning_output_tokens"):
+            value = last.get(key)
+            if type(value) is int and value >= 0:
+                result = value
+                break
+    print(result, file=sys.stderr)
+    return result
+
+
 def read_rollout(path: Path) -> tuple[UsageDelta, ...]:
     """Convert native Codex token reports to per-event deltas.
     Parameters: path - rollout JSONL file.
@@ -92,14 +110,7 @@ def read_rollout(path: Path) -> tuple[UsageDelta, ...]:
                     )
                     previous_output = current_output
 
-                last = info.get("last_token_usage")
-                generated = None
-                if isinstance(last, dict):
-                    for key in ("output_tokens", "reasoning_output_tokens"):
-                        value = last.get(key)
-                        if type(value) is int and value >= 0:
-                            generated = value
-                            break
+                generated = reported_generated_tokens(info)
                 if generated is None:
                     generated = output_delta
                 if generated is None:
