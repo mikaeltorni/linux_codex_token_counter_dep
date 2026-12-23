@@ -2,14 +2,49 @@
 
 This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), a collection of independent Linux setup projects.
 
+Shared Linux CLI for reading local Codex token usage and Git commit counts for Agent Command Center and desktop integrations. It adds up the tokens Codex reports in its local session files over a rolling time window, then prints one JSON result. It runs on demand, sends nothing over the network and never changes your Codex history.
+
+Most people get this tool as a dependency of another project. Agent Command Center (ACC) uses its session reader, and Discord Rich Presence can query the total directly. You can also run it on its own.
+
 [![Last commit](https://img.shields.io/github/last-commit/mikaeltorni/linux_codex_token_counter_dep)](https://github.com/mikaeltorni/linux_codex_token_counter_dep/commits/master)
 [![Commit activity](https://img.shields.io/github/commit-activity/m/mikaeltorni/linux_codex_token_counter_dep)](https://github.com/mikaeltorni/linux_codex_token_counter_dep/graphs/commit-activity)
 [![Issues](https://img.shields.io/github/issues/mikaeltorni/linux_codex_token_counter_dep)](https://github.com/mikaeltorni/linux_codex_token_counter_dep/issues)
 
-A shared reader for reported Codex token usage and project commits on Linux. Agent Command Center
-uses the rollout reader for its existing views. Discord Rich Presence can
-query the aggregate directly. The counter runs on demand and uses Python
-3.10 or later with standard library modules.
+[Install](#installation) · [Token usage](#read-codex-token-usage) · [Commit counts](#rolling-project-commits) · [Environment variables](#environment-variables) · [FAQ](#codex-token-counter-faq) · [MIT License](LICENSE.md)
+
+## Requirements
+
+- Linux with Python 3.10 or later. Only the standard library is used.
+- Bash for the installer.
+- Local Codex session history for token totals. An empty history gives a total of zero.
+- Git for commit counts only.
+
+No account, API key or `sudo` is needed.
+
+## Installation
+
+```bash
+git clone https://github.com/mikaeltorni/linux_codex_token_counter_dep.git
+cd linux_codex_token_counter_dep
+bash install.sh --select token_counter
+```
+
+This installs one file, `~/.local/bin/linux_codex_token_counter.py`. [MT Stack](https://github.com/mikaeltorni/mt_stack) can also install it as a dependency of the projects that need it.
+
+| Command | What it does |
+| --- | --- |
+| `bash install.sh` | Open the interactive menu |
+| `bash install.sh --default` or `--all` | Install the default selection |
+| `bash install.sh --detect` | Check whether it is installed |
+| `bash install.sh --reconfigure token_counter` | Reinstall it, for example after `git pull` |
+| `bash install.sh --uninstall token_counter` | Remove it and leave Codex history alone |
+| `bash install.sh --list-components` | List component IDs and defaults |
+| `bash install.sh --export-selection` | Print the selection as JSON |
+| `bash install.sh --help` | Show all installer options |
+
+The detect, list, export and help commands are read-only.
+
+## Read Codex token usage
 
 ```bash
 ./linux_codex_token_counter.py --codex-home ~/.codex
@@ -63,29 +98,41 @@ history. ACC requests 84 days for its calendar. The optional `runner` argument
 defaults to `subprocess.run`. For just the requested window total, use
 `count_commits(projects, now, window_seconds)`.
 
-## Installation
-
-The shared installer installs the `token_counter` component in
-`~/.local/bin/linux_codex_token_counter.py`. Run `bash install.sh` for
-interactive selection, `--select token_counter` to install just this
-component, or `--default` or `--all` for the default selection.
-`--reconfigure token_counter` reapplies it and `--uninstall token_counter`
-removes it without touching Codex history. `--help`, `--list-components`,
-`--detect`, and `--export-selection` are read-only.
-
-Run the fixture checks with `python3 -m unittest discover -s tests`.
-
 ## Environment variables
 
-This repository owns no `CTC_*` environment variables: the counter takes its
-inputs from command-line options, and its installer (`install.sh`) only copies
-the executable into `~/.local/bin` — it writes no variables into shell rc
-files, `/etc/environment`, systemd units, or env files, so there is nothing to
-rename or to notify about. The single environment read is the upstream Codex
-product variable `CODEX_HOME` (default `~/.codex`), read in
-`linux_codex_token_counter.py` (`parse_args`) when no `--codex-home` is given;
-it belongs to the upstream Codex CLI and is intentionally not renamed.
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `CODEX_HOME` | `~/.codex` | Codex home to read when no `--codex-home` is given. This variable belongs to the Codex CLI. |
 
-| Variable | Meaning | Default | Where read/written |
-| --- | --- | --- | --- |
-| `CODEX_HOME` (upstream Codex CLI, not owned here) | Codex home used when no `--codex-home` is passed | `~/.codex` | read in `linux_codex_token_counter.py` (`parse_args`) |
+There are no other variables to set. The installer does not edit shell startup files or systemd units.
+
+## Codex token counter FAQ
+
+### Why is the token total zero?
+
+Codex reported no usage in the window, or the path is not a Codex home with a `sessions/` directory. Pass the right path with `--codex-home`, or widen the window with `--window-seconds`.
+
+### Does it count several Codex accounts?
+
+Yes. Repeat `--codex-home` for each account. Copied session files with the same name count once.
+
+### Why does the commit query exit with status 2?
+
+The file given to `--commit-activity` is missing, malformed or has no `projects` map. Use the `daily_activity.json` file written by ACC.
+
+## Development
+
+Run the fixture checks with:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+## Related projects
+
+- [Linux Agent Command Center](https://github.com/mikaeltorni/linux_agent_command_center) tracks running coding agents.
+- [Linux Taskbar Agentic Coding CLI Status Bar](https://github.com/mikaeltorni/linux_taskbar_agentic_coding_cli_status_bar) shows usage limits in the GNOME panel.
+
+## License
+
+Released under the [MIT License](LICENSE.md). It is provided without warranty; see the [disclaimer](DISCLAIMER.md).
