@@ -44,6 +44,10 @@ This installs one file, `~/.local/bin/linux_codex_token_counter.py`. [MT Stack](
 
 The detect, list, export and help commands are read-only.
 
+After installing, run it from any folder with `linux_codex_token_counter.py`. The examples below use `./linux_codex_token_counter.py`, which runs it from the cloned folder.
+
+To update, run `git pull` in the cloned folder, then `bash install.sh --reconfigure token_counter`. Uninstalling removes only the installed file. Your Codex history stays.
+
 ## Read Codex token usage
 
 ```bash
@@ -107,6 +111,10 @@ defaults to `subprocess.run`. For just the requested window total, use
 There are no other variables to set. The installer does not edit shell startup files or systemd units.
 
 ## Codex token counter FAQ
+
+### Why is the command not found?
+
+`~/.local/bin` is not in your `PATH`. Run `export PATH="$HOME/.local/bin:$PATH"`, and add that line to `~/.bashrc` to keep it.
 
 ### Why is the token total zero?
 
