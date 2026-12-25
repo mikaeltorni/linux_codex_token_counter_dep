@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 import json
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import time
 
+MAX_GIT_READERS = 8
 EVENT_MARKERS = ('"token_count"', '"turn_context"', '"session_meta"')
 
 
@@ -241,8 +243,13 @@ def commit_activity(projects: list[Path], now: float, window_seconds: int = 8640
     require_window(now, window_seconds)
     commits = {}
     per_repo = {}
-    for repo in dict.fromkeys(projects):
-        rows = project_commits(repo, now - window_seconds, now, runner)
+    repos = list(dict.fromkeys(projects))
+    with ThreadPoolExecutor(max_workers=MAX_GIT_READERS) as pool:
+        # map() keeps project order, so results do not depend on Git speed.
+        histories = list(pool.map(
+            lambda repo: project_commits(repo, now - window_seconds, now, runner), repos,
+        ))
+    for repo, rows in zip(repos, histories):
         per_repo[repo] = daily_counts(rows)
         commits.update(rows)
     daily = daily_counts(commits)
