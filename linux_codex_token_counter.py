@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 
+EVENT_MARKERS = ('"token_count"', '"turn_context"', '"session_meta"')
+
 
 @dataclass(frozen=True)
 class UsageDelta:
@@ -77,6 +79,10 @@ def read_rollout(path: Path) -> tuple[UsageDelta, ...]:
     try:
         with path.open(encoding="utf-8", errors="replace") as source:
             for line in source:
+                # Most rollout bytes are messages and tool output, so parse only
+                # lines that name an event this reader uses.
+                if not any(marker in line for marker in EVENT_MARKERS):
+                    continue
                 try:
                     event = json.loads(line)
                 except ValueError:

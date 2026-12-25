@@ -7,6 +7,23 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from linux_codex_token_counter import read_rollout  # noqa: E402
+
+
+def usage_event(timestamp: int, total: int) -> dict:
+    """Build one native Codex token event.
+
+    Parameters: timestamp - epoch seconds; total - cumulative token total.
+    Returns: event document.
+    """
+    print(f"timestamp={timestamp} total={total}")
+    result = {"type": "event_msg", "timestamp": timestamp, "payload": {
+        "type": "token_count", "info": {"total_token_usage": {"total_tokens": total}}}}
+    print(result)
+    return result
+
 
 class CounterTest(unittest.TestCase):
     def test_isolated_and_combined_homes(self):
@@ -45,6 +62,27 @@ class CounterTest(unittest.TestCase):
             for options in (["--window-seconds", "-1"], ["--now", "nan"], ["--codex-home"]):
                 completed = subprocess.run(command + options, text=True, capture_output=True)
                 self.assertEqual(completed.returncode, 2, options)
+        print(None)
+
+    def test_reader_skips_unrelated_lines(self):
+        """Keep native totals and folders when other rollout lines are skipped.
+
+        Parameters: self - test case.
+        Returns: None.
+        """
+        print(f"self={self}")
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "rollout-a.jsonl"
+            path.write_text("\n".join([
+                json.dumps({"type": "session_meta", "payload": {"cwd": "/one"}}),
+                json.dumps(usage_event(10, 5)),
+                json.dumps({"type": "response_item", "payload": {"text": '"token_count"', "cwd": "/no"}}),
+                '{"type": "response_item", "broken',
+                json.dumps({"type": "turn_context", "payload": {"cwd": "/two"}}, separators=(",", ":")),
+                json.dumps(usage_event(20, 12), separators=(",", ":")),
+            ]), encoding="utf-8")
+            rows = [(row.timestamp, row.processed, row.cwd) for row in read_rollout(path)]
+        self.assertEqual(rows, [(10.0, 5, "/one"), (20.0, 7, "/two")])
         print(None)
 
 
