@@ -6,7 +6,12 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from linux_codex_token_counter import commit_activity  # noqa: E402
 
 
 class CommitTest(unittest.TestCase):
@@ -90,9 +95,41 @@ class CommitTest(unittest.TestCase):
             activity.write_text(json.dumps({"projects": {}, "commit_roots": [str(repo)]}))
             result = subprocess.run(command, capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(result.stdout), {"commits": 2})
-            from linux_codex_token_counter import commit_activity
             from datetime import date
             day = date.fromtimestamp(now).isoformat()
             daily, per_repo, rolling = commit_activity([repo, repo], now)
             self.assertEqual((daily, per_repo, rolling), ({day: 2}, {repo: {day: 2}}, 2))
+        print(None)
+
+    def test_repositories_are_read_concurrently(self):
+        """Overlap two Git reads and keep the requested project order.
+
+        Parameters: self - test case.
+        Returns: None.
+        """
+        print(f"self={self}")
+        barrier = threading.Barrier(2, timeout=10)
+
+        def runner(command: list[str], **options) -> subprocess.CompletedProcess:
+            """Return fixture Git output only once both repositories are being read.
+
+            Parameters: command - Git command; options - subprocess options.
+            Returns: completed Git result.
+            """
+            print(f"command={command} options={options}")
+            if command[1] == "config":
+                barrier.wait()
+                output = "me@example.org"
+            else:
+                output = f"{Path(options['cwd']).name}\t100\tme@example.org\tme@example.org\n"
+            result = subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
+            print(result)
+            return result
+
+        with tempfile.TemporaryDirectory() as directory:
+            repos = [Path(directory) / name for name in ("second", "first")]
+            for repo in repos:
+                (repo / ".git").mkdir(parents=True)
+            daily, per_repo, rolling = commit_activity(repos, 100, 10, runner)
+        self.assertEqual((sum(daily.values()), list(per_repo), rolling), (2, repos, 2))
         print(None)

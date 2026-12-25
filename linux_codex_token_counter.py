@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 import json
@@ -12,6 +13,9 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+
+MAX_GIT_READERS = 8
+EVENT_MARKERS = ('"token_count"', '"turn_context"', '"session_meta"')
 
 
 @dataclass(frozen=True)
@@ -77,6 +81,10 @@ def read_rollout(path: Path) -> tuple[UsageDelta, ...]:
     try:
         with path.open(encoding="utf-8", errors="replace") as source:
             for line in source:
+                # Most rollout bytes are messages and tool output, so parse only
+                # lines that name an event this reader uses.
+                if not any(marker in line for marker in EVENT_MARKERS):
+                    continue
                 try:
                     event = json.loads(line)
                 except ValueError:
@@ -235,8 +243,13 @@ def commit_activity(projects: list[Path], now: float, window_seconds: int = 8640
     require_window(now, window_seconds)
     commits = {}
     per_repo = {}
-    for repo in dict.fromkeys(projects):
-        rows = project_commits(repo, now - window_seconds, now, runner)
+    repos = list(dict.fromkeys(projects))
+    with ThreadPoolExecutor(max_workers=MAX_GIT_READERS) as pool:
+        # map() keeps project order, so results do not depend on Git speed.
+        histories = list(pool.map(
+            lambda repo: project_commits(repo, now - window_seconds, now, runner), repos,
+        ))
+    for repo, rows in zip(repos, histories):
         per_repo[repo] = daily_counts(rows)
         commits.update(rows)
     daily = daily_counts(commits)
